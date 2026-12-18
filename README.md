@@ -15,6 +15,7 @@ below has its own deep-dive page under [`docs/`](docs/); this page is the map.
 | [jk-mcp-nwsl](docs/jk-mcp-nwsl.md) | MCP server for NWSL data | Python | Fly.io |
 | [jk-mcp-ecnl](docs/jk-mcp-ecnl.md) | MCP server for ECNL / ECRL youth soccer | Python | Fly.io |
 | [jk-metering](docs/jk-metering.md) | Audit-events → Lago metering shim | Go | Fly.io |
+| [portal](docs/portal.md) | Unified self-serve signup + metered billing across the portfolio (hosted in identity-platform-go `login-ui`) | Go + HTML | Fly.io (planned, Phase 1) |
 | [archivist](docs/archivist.md) | Self-hosted secrets manager (pre-launch, closed source) | Go + Rust | Fly.io (planned) |
 | [astromech](docs/astromech.md) | Cron-compatible Go job scheduler (library + daemon) | Go | Go module + Homebrew |
 | [cross-cutting concerns](docs/cross-cutting.md) | Patterns shared across the portfolio | — | — |
