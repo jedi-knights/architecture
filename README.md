@@ -23,6 +23,7 @@ below has its own deep-dive page under [`docs/`](docs/); this page is the map.
 | [operator runbook](docs/operator-runbook.md) | Concrete deployment runbook — Stripe, Lago on Fly.io, metering services, first SKUs, smoke test | — | — |
 | [Stripe setup](docs/stripe.md) | Stripe CLI, test/live discipline, restricted keys, webhooks, and CLI operations for Phase B | — | — |
 | [Neovim tool portfolio](docs/nvim-tool-portfolio.md) | Trajectory for developer tools targeting the Neovim ecosystem — target-author mental model, scored tool ideas, per-tool language picks, neospec's placement | — | — |
+| [jedi-knights.tech](docs/jedi-knights-tech.md) | Hugo marketing/landing site for the portfolio | Hugo | TBD (static hosting) |
 
 ## System map
 
