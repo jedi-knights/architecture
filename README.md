@@ -9,6 +9,7 @@ below has its own deep-dive page under [`docs/`](docs/); this page is the map.
 |---|---|---|---|
 | [identity-platform-go](docs/identity-platform-go.md) | OAuth 2.1 / OIDC identity provider (7 services) | Go | Fly.io |
 | [go-platform](docs/go-platform.md) | Shared Go library (errors, DI, HTTP, JWT, audit) | Go | Module registry |
+| [holocron-sdks](docs/holocron-sdks.md) | Python / TypeScript / .NET clients for the Holocron broker | Python, TS, C# | PyPI, npm, NuGet |
 | [jk-mcp-nwsl](docs/jk-mcp-nwsl.md) | MCP server for NWSL data | Python | Fly.io |
 | [jk-mcp-ecnl](docs/jk-mcp-ecnl.md) | MCP server for ECNL / ECRL youth soccer | Python | Fly.io |
 | [jk-metering](docs/jk-metering.md) | Audit-events → Lago metering shim | Go | Fly.io |
