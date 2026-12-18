@@ -1,8 +1,58 @@
 # Cutline (Go Monorepo)
 
-Status: Design approved 2026-10-29
+Status: Design approved 2026-10-29 · **Phase 1 scaffold shipped**; auth
+platform deployed 2026-11-25; Phase 2 plan dated 2026-11-26
 Target repo: `github.com/jedi-knights/cutline`
 Replaces: `college-sports-api`, `athletics-ingest-platform`, `wsoccer-stats`
+
+## Current state (2026-12-18)
+
+The sections below describe the **original design plan**, which still
+governs the per-service boundaries. The repo has since grown beyond the
+Phase 1 scope in several directions documented in the cutline repo's
+own `docs/`:
+
+- **Auth platform (Phase 1 deployed 2026-11-25).** Three Fly apps —
+  `jk-auth-server`, `jk-client-registry-service`,
+  `jk-token-introspection-service` — provision OAuth 2.0
+  `client_credentials` tokens that project `plan_scope` into prefixed
+  scopes (`tier:pro`, `sport:soccer-women`, `div:d1`,
+  `group:standings`, `feature:…`, `history-depth:N`). See the cutline
+  repo's `docs/auth-platform.md` for the operator guide. Currently
+  6PN-only (no public listener); public reachability deferred.
+  **Note:** cutline runs its own copy of the auth stack rather than
+  consuming [`identity-platform-go`](identity-platform-go.md) — the
+  codebases diverged on `plan_scope` projection. Convergence is a
+  future decision, not an open blocker.
+- **Phase 2 plan dated 2026-11-26.** Durable client-registry on
+  Postgres, Redis-backed tokens/revocation, per-client rate limits
+  (first PR shipped), `billing.usage_events` + aggregator, Stripe
+  Checkout + webhook provisioning, `history-depth` gating, OTel
+  business metrics, legal docs. See the cutline repo's
+  `docs/phase-2-plan.md`.
+- **EDA plane.** The `cmd/` tree now holds 14 `eda-*` services —
+  ingesters (`eda-ingest-games`, `eda-ingest-roster`,
+  `eda-ingest-stats`, …), consumers (`eda-consume-catalog-*`,
+  `eda-consume-standings-*`), a fanout cache invalidator, and a
+  wiring-check tool. Not covered in the original design plan below.
+- **MCP server in-tree.** `cmd/mcp` serves the gated data surface to
+  AI clients; see the cutline repo's `docs/mcp-client-setup.md` and
+  [`agentic-posture.md`](agentic-posture.md).
+- **Admin CLIs.** `cmd/auth-admin`, `cmd/catalog-admin`,
+  `cmd/identity-admin` — operator tools for client registration,
+  catalog edits, identity management.
+- **Data-fidelity tier.** Three-tier system (`espn-full`, `licensed`,
+  `wikipedia-standings`) documented in
+  [ADR-0004](adr/0004-division-data-fidelity-tier.md) and mirrored
+  between `internal/domain/data_fidelity.go` and
+  `web/src/dataFidelity.ts`. Shipping with 18 leagues.
+
+The rest of this page is the **design plan as of 2026-10-29**. Keep
+reading it for the core service boundaries (scoreboard / catalog /
+standings / gateway / ingest-worker), the no-cross-service-DB rule,
+and the per-service responsibility table. The EDA plane and the
+auth/billing additions sit *on top of* that spine rather than
+replacing it.
 
 ## Goals
 
@@ -221,14 +271,14 @@ Target: **Fly.io** (continues college-sports-api's current model).
 
 ## Phases
 
-### Phase 1 — scaffold + port scoreboard
+### Phase 1 — scaffold + port scoreboard (shipped)
 
 - [x] Scaffold monorepo (go.mod, Taskfile, dir layout)
 - [x] Decide: adopt `go-platform` shared lib (not roll own)
 - [x] Decide SQL layer: `sqlc` → pgx-compatible generated code
-- [ ] Port `college-sports-api` into `cmd/scoreboard/` with minimal changes
-- [ ] CI pipeline (lint, test, build matrix)
-- [ ] Fly.io deploy for scoreboard
+- [x] Port `college-sports-api` into `cmd/scoreboard/` with minimal changes
+- [x] CI pipeline (lint, test, build matrix) — `.github/workflows/{ci,release,deploy}.yml`
+- [x] Fly.io deploy for scoreboard
 
 ### Phase 2 — catalog + Postgres foundation
 
