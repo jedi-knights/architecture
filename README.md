@@ -7,7 +7,7 @@ below has its own deep-dive page under [`docs/`](docs/); this page is the map.
 
 | Project | Role | Language | Deploy target |
 |---|---|---|---|
-| [identity-platform-go](docs/identity-platform-go.md) | OAuth 2.1 / OIDC identity provider (7 services) | Go | Fly.io |
+| [identity-platform-go](docs/identity-platform-go.md) | OAuth 2.1 / OIDC identity provider (8 services) | Go | Fly.io |
 | [go-platform](docs/go-platform.md) | Shared Go library (errors, DI, HTTP, JWT, audit) | Go | Module registry |
 | [holocron](docs/holocron.md) | Go-native distributed-log broker (Kafka-shaped, one binary) | Go | Fly.io (planned) |
 | [holocron-ui](docs/holocron-ui.md) | Read-only dashboard for a Holocron broker | TypeScript (Next.js) | Fly.io (planned) |
@@ -45,6 +45,7 @@ graph LR
         CRS[client-registry-service]
         TIS[token-introspection-service]
         APS[authorization-policy-service]
+        ENT[entitlements-service]
         LUI[login-ui]
     end
 
@@ -83,6 +84,7 @@ graph LR
     CRS -.uses.-> GP
     TIS -.uses.-> GP
     APS -.uses.-> GP
+    ENT -.uses.-> GP
     LUI -.uses.-> GP
 
     NWSL -->|public APIs| ESPN[(ESPN<br/>SDP/Opta<br/>NWSL CMS)]
@@ -93,6 +95,7 @@ graph LR
     CRS -.audit events.-> Audit
     TIS -.audit events.-> Audit
     APS -.audit events.-> Audit
+    ENT -.audit events.-> Audit
     LUI -.audit events.-> Audit
     Audit -->|poll| Meter
     Meter -->|usage events| Lago
@@ -102,7 +105,7 @@ graph LR
 ## How the pieces fit
 
 - **`identity-platform-go`** issues, signs, validates, and revokes OAuth 2.1 / OIDC
-  tokens. Its seven services are independently deployable; communication is
+  tokens. Its eight services are independently deployable; communication is
   synchronous HTTP and each service owns its data.
 - **`go-platform`** is the shared Go library that every identity service depends on
   for structured errors, dependency injection, HTTP middleware, and JWT operations.
