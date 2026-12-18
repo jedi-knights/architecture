@@ -9,9 +9,14 @@ below has its own deep-dive page under [`docs/`](docs/); this page is the map.
 |---|---|---|---|
 | [identity-platform-go](docs/identity-platform-go.md) | OAuth 2.1 / OIDC identity provider (7 services) | Go | Fly.io |
 | [go-platform](docs/go-platform.md) | Shared Go library (errors, DI, HTTP, JWT, audit) | Go | Module registry |
+| [holocron](docs/holocron.md) | Go-native distributed-log broker (Kafka-shaped, one binary) | Go | Fly.io (planned) |
+| [holocron-ui](docs/holocron-ui.md) | Read-only dashboard for a Holocron broker | TypeScript (Next.js) | Fly.io (planned) |
+| [holocron-sdks](docs/holocron-sdks.md) | Python / TypeScript / .NET clients for the Holocron broker | Python, TS, C# | PyPI, npm, NuGet |
 | [jk-mcp-nwsl](docs/jk-mcp-nwsl.md) | MCP server for NWSL data | Python | Fly.io |
 | [jk-mcp-ecnl](docs/jk-mcp-ecnl.md) | MCP server for ECNL / ECRL youth soccer | Python | Fly.io |
 | [jk-metering](docs/jk-metering.md) | Audit-events → Lago metering shim | Go | Fly.io |
+| [archivist](docs/archivist.md) | Self-hosted secrets manager (pre-launch, closed source) | Go + Rust | Fly.io (planned) |
+| [astromech](docs/astromech.md) | Cron-compatible Go job scheduler (library + daemon) | Go | Go module + Homebrew |
 | [cross-cutting concerns](docs/cross-cutting.md) | Patterns shared across the portfolio | — | — |
 | [agentic posture](docs/agentic-posture.md) | Gap analysis + phased roadmap against WSO2's reference model | — | — |
 | [billing + metering setup](docs/billing-and-metering-setup.md) | Phase B prerequisite — self-hosted Lago + Stripe setup sequence | — | — |
