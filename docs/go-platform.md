@@ -8,6 +8,9 @@ HTTP responses + middleware, and JWT operations.
 - **Language:** Go (single module, multiple packages)
 - **Min Go version:** 1.26
 - **Primary consumer:** [`identity-platform-go`](identity-platform-go.md)
+  — also consumed by [`jk-metering`](jk-metering.md),
+  [`cutline`](cutline.md), and planned consumers
+  [`archivist`](archivist.md), [`holocron`](holocron.md).
 
 ## Why it exists
 
@@ -28,11 +31,15 @@ graph LR
         HM[httpmw<br/>middleware]
         HS[httpserver<br/>server lifecycle]
         JU[jwtutil<br/>HS256 / RS256 / OIDC]
+        AU[audit<br/>event schema + sinks]
+        AD[audit/durable<br/>Postgres sink]
+        OT[otel<br/>OpenTelemetry bootstrap]
         TU[testutil<br/>test helpers]
     end
 
     AE --> HU
     HU --> HS
+    AU --> AD
     HM -.uses logger.-> GL
     HU -.uses logger.-> GL[go-logging]
     TU -.uses logger.-> GL
@@ -41,11 +48,16 @@ graph LR
     Services --> CT
     Services --> HU
     Services --> JU
+    Services --> AU
+    Services --> AD
+    Services --> OT
     Services --> TU
 ```
 
 `httputil` depends on `apperrors` (it maps `ErrorCode` to HTTP status);
-`httpserver` depends on `httputil` for `WriteJSON`. Everything else is independently usable.
+`httpserver` depends on `httputil` for `WriteJSON`; `audit/durable`
+depends on the `audit` event schema. Everything else is independently
+usable.
 
 ## Packages
 
@@ -123,6 +135,48 @@ attacks (RFC 8725 §3.11): access tokens require `typ: at+jwt`; ID tokens reject
 | `NewTestLogger()` | Logger that captures output for assertions |
 | `RequireNoError()`, `AssertEqual()` | Lightweight pytest-style helpers |
 
+### `audit` — agent audit event schema (ADR-0018)
+
+| Surface | Notes |
+|---|---|
+| `Event` | Stable cross-service audit record (`event_id` ULID, `event_type`, `actor_*`, `subject_*`, `resource_*`, `attrs` map) |
+| `Sink` interface | `Emit(ctx, event) error` — pluggable destination |
+| `StderrSink`, `OTelLogSink`, `AppendFileSink` | Reference non-durable sinks |
+| `NewEvent(...)` | Constructor that fills `event_id` + `timestamp` |
+
+The schema is the portfolio-wide contract. Every paid surface emits
+through this package so `jk-metering` and future consumers can reason
+about a single record shape. See
+[`agentic-posture.md`](agentic-posture.md) for how this participates in
+the broader Phase B billing pipeline.
+
+### `audit/durable` — Postgres-backed at-least-once sink (ADR-0019)
+
+| Surface | Notes |
+|---|---|
+| `Sink` | Wraps a pgx pool; writes to `audit_events` with configurable table name |
+| Schema (migration-managed) | `event_id` PK (ULID), the ADR-0018 columns, plus `consumed_at` nullable for downstream dedupe |
+| Transactional variant | Emits inside the caller's transaction so audit and domain state commit atomically |
+
+The `consumed_at` column is the handshake with downstream consumers
+(see [`jk-metering.md`](jk-metering.md)): the shim marks a row
+consumed only after the Lago POST returns 2xx, so a crash between
+emission and billing leaves the row re-fetchable on next poll —
+idempotent at-least-once from here to Lago.
+
+### `otel` — minimal OpenTelemetry bootstrap
+
+| Surface | Notes |
+|---|---|
+| `Init(ctx, serviceName, opts...) (shutdown, error)` | Configures tracer + meter provider, wires OTLP exporter, registers shutdown for graceful drain |
+| `httpmw` integration | The middleware `Stack` wires trace-ID propagation via `otelhttp.NewHandler` so every request lands in a span |
+
+The package is deliberately minimal — it is the one place every service
+reaches for the same OTel setup rather than re-deriving `sdk/trace`
+wiring. See [`observability-strategy.md`](observability-strategy.md)
+for the fleet policy (non-negotiable per `CLAUDE.md`) and
+[`observability.md`](observability.md) for the dashboards built on top.
+
 ## Notable design choices
 
 - **stdlib preference.** `apperrors` and `container` have no external dependencies.
@@ -152,3 +206,9 @@ The `container` package is the one piece that wasn't lifted from
 identity-platform-go's `libs/` — it's new in `go-platform`. It represents a
 deliberate shift toward a single composition-root DI primitive with per-request
 scoping, replacing per-service ad-hoc wiring.
+
+`audit`, `audit/durable`, and `otel` landed after the initial extraction
+to anchor the portfolio's billing and observability contracts (ADR-0018
++ ADR-0019 in `identity-platform-go`). They are the two surfaces the
+rest of the fleet is required to use — observability is non-negotiable
+per `CLAUDE.md`; audit emission is the Phase B prerequisite.
