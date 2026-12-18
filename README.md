@@ -7,17 +7,23 @@ below has its own deep-dive page under [`docs/`](docs/); this page is the map.
 
 | Project | Role | Language | Deploy target |
 |---|---|---|---|
-| [identity-platform-go](docs/identity-platform-go.md) | OAuth 2.1 / OIDC identity provider (7 services) | Go | Fly.io |
+| [identity-platform-go](docs/identity-platform-go.md) | OAuth 2.1 / OIDC identity provider (8 services) | Go | Fly.io |
 | [go-platform](docs/go-platform.md) | Shared Go library (errors, DI, HTTP, JWT, audit) | Go | Module registry |
+| [holocron](docs/holocron.md) | Go-native distributed-log broker (Kafka-shaped, one binary) | Go | Fly.io (planned) |
+| [holocron-ui](docs/holocron-ui.md) | Read-only dashboard for a Holocron broker | TypeScript (Next.js) | Fly.io (planned) |
+| [holocron-sdks](docs/holocron-sdks.md) | Python / TypeScript / .NET clients for the Holocron broker | Python, TS, C# | PyPI, npm, NuGet |
 | [jk-mcp-nwsl](docs/jk-mcp-nwsl.md) | MCP server for NWSL data | Python | Fly.io |
 | [jk-mcp-ecnl](docs/jk-mcp-ecnl.md) | MCP server for ECNL / ECRL youth soccer | Python | Fly.io |
 | [jk-metering](docs/jk-metering.md) | Audit-events → Lago metering shim | Go | Fly.io |
+| [archivist](docs/archivist.md) | Self-hosted secrets manager (pre-launch, closed source) | Go + Rust | Fly.io (planned) |
+| [astromech](docs/astromech.md) | Cron-compatible Go job scheduler (library + daemon) | Go | Go module + Homebrew |
 | [cross-cutting concerns](docs/cross-cutting.md) | Patterns shared across the portfolio | — | — |
 | [agentic posture](docs/agentic-posture.md) | Gap analysis + phased roadmap against WSO2's reference model | — | — |
 | [billing + metering setup](docs/billing-and-metering-setup.md) | Phase B prerequisite — self-hosted Lago + Stripe setup sequence | — | — |
 | [operator runbook](docs/operator-runbook.md) | Concrete deployment runbook — Stripe, Lago on Fly.io, metering services, first SKUs, smoke test | — | — |
 | [Stripe setup](docs/stripe.md) | Stripe CLI, test/live discipline, restricted keys, webhooks, and CLI operations for Phase B | — | — |
 | [Neovim tool portfolio](docs/nvim-tool-portfolio.md) | Trajectory for developer tools targeting the Neovim ecosystem — target-author mental model, scored tool ideas, per-tool language picks, neospec's placement | — | — |
+| [jedi-knights.tech](docs/jedi-knights-tech.md) | Hugo marketing/landing site for the portfolio | Hugo | TBD (static hosting) |
 
 ## System map
 
@@ -39,6 +45,7 @@ graph LR
         CRS[client-registry-service]
         TIS[token-introspection-service]
         APS[authorization-policy-service]
+        ENT[entitlements-service]
         LUI[login-ui]
     end
 
@@ -77,6 +84,7 @@ graph LR
     CRS -.uses.-> GP
     TIS -.uses.-> GP
     APS -.uses.-> GP
+    ENT -.uses.-> GP
     LUI -.uses.-> GP
 
     NWSL -->|public APIs| ESPN[(ESPN<br/>SDP/Opta<br/>NWSL CMS)]
@@ -87,6 +95,7 @@ graph LR
     CRS -.audit events.-> Audit
     TIS -.audit events.-> Audit
     APS -.audit events.-> Audit
+    ENT -.audit events.-> Audit
     LUI -.audit events.-> Audit
     Audit -->|poll| Meter
     Meter -->|usage events| Lago
@@ -96,7 +105,7 @@ graph LR
 ## How the pieces fit
 
 - **`identity-platform-go`** issues, signs, validates, and revokes OAuth 2.1 / OIDC
-  tokens. Its seven services are independently deployable; communication is
+  tokens. Its eight services are independently deployable; communication is
   synchronous HTTP and each service owns its data.
 - **`go-platform`** is the shared Go library that every identity service depends on
   for structured errors, dependency injection, HTTP middleware, and JWT operations.

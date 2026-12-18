@@ -1,7 +1,7 @@
 # identity-platform-go
 
 A production-grade reference implementation of OAuth 2.1 / OpenID Connect in Go,
-built as seven independently deployable services with clean hexagonal architecture
+built as eight independently deployable services with clean hexagonal architecture
 enforced at compile time.
 
 - **Repo:** [`jedi-knights/identity-platform-go`](https://github.com/jedi-knights/identity-platform-go)
@@ -32,6 +32,7 @@ graph TB
         APS[authz-policy<br/>:8084<br/>RBAC eval]
         LUI[login-ui<br/>:8087<br/>sign-in / consent]
         ERS[example-resource<br/>:8085<br/>RFC 6750 demo]
+        ENT[entitlements<br/>:8086<br/>quota + Lago prices]
     end
 
     subgraph Stores["Persistence"]
@@ -59,6 +60,8 @@ graph TB
     CRS --> PG
     APS --> PG
     ERS --> PG
+    ENT --> PG
+    ENT <-->|quota + price lookup| AS
 ```
 
 ### Services
@@ -71,7 +74,8 @@ graph TB
 | **token-introspection-service** | 8083 | Standalone validator — offline JWT verify via JWKS + Redis revocation check |
 | **authorization-policy-service** | 8084 | RBAC evaluator over `{subject, resource, action}` tuples |
 | **example-resource-service** | 8085 | Demonstrates two-layer authz: scope validation + policy call |
-| **login-ui** | 8087 | Sign-in, registration, email verification, consent, logout (multi-tenant, branded per RP) |
+| **entitlements-service** | 8086 | Quota + Lago price enforcement per subject + plan (ADR-0027, ADR-0028) |
+| **login-ui** | 8087 | Sign-in, registration, email verification, consent, logout, device approval, billing screens (multi-tenant, branded per RP) |
 
 All inter-service communication is synchronous HTTP. No shared databases — each
 service owns its data; service boundaries are enforced at the persistence layer.
@@ -186,12 +190,23 @@ Replay defenses are layered:
 | RFC 7662 | Token introspection (always 200 OK) |
 | RFC 8414 | Authorization server metadata |
 | RFC 9068 | JWT profile for access tokens (`typ: at+jwt`) |
+| RFC 8628 | Device authorization grant (ADR-0022) |
+| RFC 7521 / 7523 | JWT bearer client authentication (ADR-0023) |
+| RFC 7522 | SAML 2.0 bearer assertion grant (ADR-0026) |
+| RFC 8693 | OAuth 2.0 token exchange (ADR-0016) |
+| RFC 9126 | Pushed authorization requests (ADR-0021) |
+| RFC 9396 | Rich authorization requests (ADR-0017) |
+| RFC 9449 | DPoP proof of possession (ADR-0025) |
+| RFC 8707 | Resource indicators (ADR-0030) |
+| RFC 9728 | OAuth 2.0 protected resource metadata (ADR-0031) |
+| RFC 9470 | OAuth 2.0 step-up authentication challenge (ADR-0024) |
 | OIDC Core 1.0 | `authorization_code` response type, ID tokens, nonce, `at_hash` |
 | OIDC Discovery 1.0 | `/.well-known/openid-configuration` |
+| OIDC Issuer Identification | RFC 9207 `iss` echo on authorization responses (ADR-0020) |
+| Client ID Metadata Documents | OAuth 2.1 draft (ADR-0032) |
 
-Intentional omissions (documented in roadmap): RFC 7521/7523 (JWT bearer assertion
-grants — now unblocked by RS256), RFC 8628 (device flow), RFC 9449 (DPoP), and OIDC
-implicit/hybrid flows (deprecated by OAuth 2.1).
+Intentional omissions (documented in roadmap): OIDC implicit/hybrid
+flows (deprecated by OAuth 2.1).
 
 ## ADR index
 
@@ -211,20 +226,26 @@ implicit/hybrid flows (deprecated by OAuth 2.1).
 | 0012 | Authorization server metadata | RFC 8414 + OIDC Discovery from running config |
 | 0013 | Dynamic client registration | RFC 7591 self-service + RFC 7592 management |
 | 0014 | Refresh token rotation | Family tracking, replay detection, cascade revoke |
+| 0015 | Agent principal type | `actor_type`, `agent_id` claims for human-vs-agent principals |
+| 0016 | Token Exchange (RFC 8693) | Agent-to-agent delegation; subject + actor chains |
+| 0017 | Rich Authorization Requests (RFC 9396) | Fine-grained `authorization_details` beyond scopes |
+| 0018 | Agent audit event schema | Portfolio-shared event shape; see [`agentic-posture.md`](agentic-posture.md) |
+| 0019 | Usage accounting + billing | Durable audit sink → [`jk-metering`](jk-metering.md) → Lago → Stripe |
+| 0020 | Authorization server issuer identification (RFC 9207) | `iss` echo on authorization responses — mix-up defense |
+| 0021 | Pushed authorization requests (RFC 9126) | PAR endpoint; mandatory for RAR + JWT-secured requests |
+| 0022 | Device authorization flow (RFC 8628) | `device_code` grant; login-ui device approval screen |
+| 0023 | JWT bearer client authentication (RFC 7521 / 7523) | Keyed client auth; unblocked by RS256 |
+| 0024 | Step-up authentication challenge (RFC 9470) | `insufficient_user_authentication` + `acr_values` |
+| 0025 | DPoP proof of possession (RFC 9449) | Sender-constrained tokens; replaces bearer for high-value grants |
+| 0026 | SAML 2.0 bearer assertion grant (RFC 7522) | Enterprise federation migration path |
+| 0027 | Entitlements enforces quota + Lago prices | Quota per subject + plan, priced via Lago sync |
+| 0028 | Entitlements model | Entity/feature/limit shape consumed by the entitlements-service |
+| 0029 | Reliable horizontal scalability without SPoFs | ≥2 replicas per service; startup-guard contract |
+| 0030 | Resource indicators (RFC 8707) | `resource` parameter on token / authorization requests |
+| 0031 | Protected resource metadata (RFC 9728) | `/.well-known/oauth-protected-resource` publication |
+| 0032 | Client ID metadata documents | OAuth 2.1 draft — URL-dereferenceable client metadata |
 
 Full ADRs live at `docs/adr/` in the source repo.
-
-### Planned ADRs (agentic posture)
-
-Four additional ADRs are planned to make this platform agent-aware. See
-[`agentic-posture.md`](agentic-posture.md) for the gap analysis and rollout.
-
-| # | Title | Phase |
-|---|---|---|
-| 0015 | Agent principal type (`actor_type`, `agent_id` claims) | P0 |
-| 0016 | Token Exchange (RFC 8693) for A2A delegation | P1 |
-| 0017 | Rich Authorization Requests (RFC 9396) | P1 |
-| 0018 | Agent audit event schema | P2 |
 
 ## Non-obvious design choices worth knowing
 
