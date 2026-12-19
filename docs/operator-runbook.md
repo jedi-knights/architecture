@@ -821,6 +821,98 @@ for the workflow change that un-pauses the daily cron.
 | Later `/oauth/token` returns `403 scope not allowed: metering:emit:verify` | Client was registered without the scope in `scopes[]` | `curl http://localhost:8082/clients/<id>` via the proxy to verify; the admin surface has no scope-update endpoint, so delete and recreate with the correct `scopes` list |
 | Later `/oauth/token` returns `401 invalid_client` | `client_secret` was mis-captured or was never stored | Delete the registration (`DELETE /clients/<id>` via the proxy) and recreate; the secret is not retrievable from the registry |
 
+## 13. ADR-0033 portal smoke
+
+The ADR-0033 federated-provisioning portal (Phases 1–3) ships code into
+`jk-login-ui`, `jk-sports-gateway` (cutline portal endpoints),
+`jk-holocron` (broker portal endpoints), `jk-mcp-nwsl`, and
+`jk-mcp-ecnl`. This section is the operator checklist that exercises
+the full flow end-to-end on staging. It is the first-run smoke after a
+portal code change lands on `main`; a passing smoke flips the ADR-0033
+scorecard in `docs/portal.md` from *code-complete* to *live*.
+
+### 13.1 Prerequisites
+
+Each item below must be true before step 13.2 starts. Skip ahead to the
+listed check command to verify, not to the setup command — this section
+is a smoke, not a provision.
+
+| # | Prerequisite | Check |
+|---|---|---|
+| A | Six portal envs set on `jk-login-ui` | `fly ssh console -a jk-login-ui -C 'env \| grep LOGIN_UI_PORTAL_'` reports six keys: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `BUNDLE_PRICES_JSON`, `CATALOG_JSON`, `CUTLINE_URL`, `HOLOCRON_URL` |
+| B | Lago billable metrics seeded | `curl -sH "Authorization: Bearer $LAGO_API_KEY" https://jk-lago-api.fly.dev/api/v1/billable_metrics \| jq '.billable_metrics[].code' \| sort -u` includes `broker.publish.messages`, `broker.consume.bytes`, `broker.topics.active`, `tool_invoked`, `api.requests` |
+| C | Cutline `billing_customers.tenant_id` backfill ran | `fly mpg proxy <cutline-pg-cluster> -p 5432 &`, then `psql postgres://.../cutline -c "SELECT count(*) FROM billing_customers WHERE tenant_id IS NULL"` returns `0` |
+| D | MCP apps resumed | `fly apps list -o personal \| grep -E 'jk-mcp-(nwsl\|ecnl)\|jk-sports-mcp'` shows `deployed`, not `suspended`. Resume with `fly scale count 1 -a <app>` if needed |
+| E | Stripe webhook points at `jk-login-ui` | In Stripe test-mode dashboard → Developers → Webhooks: one endpoint with URL `https://jk-login-ui.fly.dev/stripe/webhook` and events `checkout.session.completed`, `invoice.*`, `customer.subscription.*`. The signing secret matches `LOGIN_UI_PORTAL_STRIPE_WEBHOOK_SECRET` from prerequisite A |
+| F | Stripe test-mode active with card `4242 4242 4242 4242` reachable | Stripe dashboard shows the test-mode toggle (top-right); any card-collection UI accepts the test number |
+
+Fail prerequisite C and the Stripe webhook's fan-out to cutline fails
+with `tenant_id not nullable`; the cutline line item lands in the
+`AggregateResult.Err` map rather than provisioning. Diagnose via
+`fly logs -a jk-login-ui \| grep portal.checkout.completed`.
+
+### 13.2 Checkout + four-backend fan-out
+
+Each step's pass is the exact log line or HTTP status in the right-hand
+column. A mismatch is a hard stop — jump to the matching row in §13.5.
+
+| Step | Action | Expected signal |
+|---|---|---|
+| 1 | Navigate a browser to `https://jk-login-ui.fly.dev/sign-up`; create a fresh account; pick **OAuth Pro + Cutline Tier 2 + Holocron Starter + MCP NWSL Tier 1** on `/portal/plans`; submit | Redirect to a Stripe Checkout URL on `checkout.stripe.com` with four line items visible in the price summary |
+| 2 | Simultaneously, `fly logs -a jk-login-ui --no-tail \| grep portal.checkout.started \| tail -1` | One line with `session_id=cs_test_...` and `bundles=["oauth-pro","cutline-tier-2","holocron-starter","mcp-nwsl-t1"]` (order may vary) |
+| 3 | Complete the Stripe Checkout with `4242 4242 4242 4242`, any future expiry, any CVC, any zip | Redirect to `https://jk-login-ui.fly.dev/billing/return?...` with no error flash |
+| 4 | `fly logs -a jk-login-ui --no-tail \| grep portal.checkout.completed \| tail -1` | One line with four entries in `results=` and `has_failures=false` |
+| 5 | `fly logs -a jk-sports-gateway --no-tail \| grep billing.external_sub.activated \| tail -1` | One line with `line_item=cutline-tier-2` and the `tenant_id` from step 4 |
+| 6 | `fly logs -a jk-holocron --no-tail \| grep broker.tenant.provisioned \| tail -1` | One line with `bundle=holocron-starter` and the same `tenant_id` |
+| 7 | Within 60 s of step 4, hit `https://jk-api-gateway.fly.dev/oauth/token` with `client_id` + `client_secret` from step 4's log (`oauth-pro` client credentials) | `200` with `access_token` + `token_type=Bearer` |
+| 8 | With the access token from step 7, `curl -H "Authorization: Bearer $TOK" https://jk-sports-gateway.fly.dev/v1/soccer/women/d1/standings` | `200` with a JSON standings payload |
+| 9 | With a broker JWT scoped `broker:publish` (minted the same way as step 7 against `oauth-pro`), open a TCP connection to the holocron broker's wire port and send one `Produce` frame per `docs/holocron.md` §wire-protocol | Wire ack; non-ack is a step-9 hard fail |
+| 10 | Invoke an MCP tool against `jk-mcp-nwsl` using the bearer token | MCP tool-result frame; a non-result frame is a step-10 hard fail |
+
+### 13.3 Metering fan-in
+
+The portal smoke confirms the audit → metering → Lago side converges
+on the same `tenant_id` within one polling cycle.
+
+```
+# One jk-metering poll cycle = METERING_METERING_POLL_INTERVAL_SECONDS
+# (default 5s). Wait 10s to be safe, then check Lago has >= 4 events
+# under the tenant.
+
+tenant="<tenant-id-from-step-4-log>"
+sleep 10
+curl -sH "Authorization: Bearer $LAGO_API_KEY" \
+  "https://jk-lago-api.fly.dev/api/v1/events?external_customer_id=$tenant" \
+  | jq '.events | length'
+# Expect >= 4 (one event per backend from steps 8–10 plus the OAuth
+# token exchange from step 7).
+```
+
+### 13.4 Grace / 402 enforcement
+
+Walks the grace window Stripe will hit in production. Requires Stripe
+test clocks (Developers → Test clocks).
+
+| Step | Action | Expected signal |
+|---|---|---|
+| 1 | In Stripe test-mode, `stripe trigger invoice.payment_failed --override invoice:customer=<cus_...>` where `cus_...` is from step 13.2 step 4's log | `fly logs -a jk-login-ui \| grep portal.lifecycle.forwarded` shows four forwards (one per backend) with `status=past_due` |
+| 2 | Within the 72h grace window, retry steps 13.2 step 8 (cutline), step 9 (broker), step 10 (MCP) | All three still `200`/ack/tool-result |
+| 3 | Advance the test clock > 72 h past the failed invoice | All three return `402 Payment Required` (broker wire returns status `0x52 StatusPaymentRequired`) |
+| 4 | `fly logs -a jk-login-ui \| grep portal.lifecycle.forwarded \| tail -10` | Four forwards per lifecycle event, no `error=` |
+
+### 13.5 Troubleshooting
+
+| Step | Failure signal | Likely cause | First check |
+|---|---|---|---|
+| 13.1-A | `grep LOGIN_UI_PORTAL_` returns < 6 lines | Secrets set at the `fly secrets` scope but not on the staging org | `fly secrets list -a jk-login-ui` — any missing key means set it then redeploy |
+| 13.1-E | Stripe webhook deliveries fail with `signature verification failed` | Rotated `LOGIN_UI_PORTAL_STRIPE_WEBHOOK_SECRET` without updating the Stripe endpoint | Re-copy the signing secret from the Stripe dashboard and `fly secrets set` with the new value |
+| 13.2-2 | `portal.checkout.started` missing | Browser hit a stale `/portal/plans` cache or `BUNDLE_PRICES_JSON` has a stale `price_id` Stripe no longer recognizes | Reload with `?nocache=<ts>`; cross-check the four `price_...` ids against Stripe → Products → Prices |
+| 13.2-4 | `has_failures=true` | One or more `/internal/provision` calls failed. The `results` map names the offending bundle | `fly logs -a jk-sports-gateway` (cutline bundles) or `fly logs -a jk-holocron` (holocron bundle) for the matching `/internal/provision` 4xx/5xx; cutline's common cause is prerequisite C still pending |
+| 13.2-5/6 | No activation log on the backend | JWT trust between login-ui and the backend's `/internal/provision` is broken (JWKS fetch failing, wrong issuer) | `fly logs -a <backend> \| grep -i 'jwks\|portal:provision'` — expect one successful JWKS fetch at startup and one `scope=portal:provision` line per fan-out call |
+| 13.2-8 | Cutline `/v1/soccer/...` returns `402` | `jk-sports-gateway`'s 402-enforcer ran before activation finished propagating | Wait 10 s and retry; if still 402, re-check step 5's activation log — cutline enforces on `billing_customers.active_subscription_id`, which is set in the `/internal/provision` transaction |
+| 13.3 | `lago events ... | length` < 4 | A backend emitted the audit event but `jk-metering` has not drained yet (lag), or Lago rejected the event (schema mismatch) | §10 verify-metering table — the step 3/4 and step 4/4 rows apply directly |
+| 13.4-3 | Any of the three endpoints still returns `200` past grace | `/internal/subscription_event` was accepted but the backend's enforcer missed the `status=canceled` transition | `fly logs -a <backend> \| grep subscription_event` — expect one line per lifecycle event with the matching `stripe_event_id` and `status` |
+
 ## Done state
 
 The runbook is complete when:
