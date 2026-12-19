@@ -839,7 +839,7 @@ is a smoke, not a provision.
 
 | # | Prerequisite | Check |
 |---|---|---|
-| A | Six portal envs set on `jk-login-ui` | `fly ssh console -a jk-login-ui -C 'env \| grep LOGIN_UI_PORTAL_'` reports six keys: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `BUNDLE_PRICES_JSON`, `CATALOG_JSON`, `CUTLINE_URL`, `HOLOCRON_URL` |
+| A | Six portal secrets set on `jk-login-ui` | `fly secrets list -a jk-login-ui \| awk '/^ *LOGIN_UI_PORTAL_/ {print $1}' \| sort` prints six names: `LOGIN_UI_PORTAL_BUNDLE_PRICES_JSON`, `LOGIN_UI_PORTAL_CATALOG_JSON`, `LOGIN_UI_PORTAL_CUTLINE_URL`, `LOGIN_UI_PORTAL_HOLOCRON_URL`, `LOGIN_UI_PORTAL_STRIPE_SECRET_KEY`, `LOGIN_UI_PORTAL_STRIPE_WEBHOOK_SECRET`. The probe lists names only on purpose: `fly secrets list` reports the digest + status, never the value, so the Stripe secret key and webhook signing secret never leave the encrypted secrets store. **Do not** substitute `env \| grep ...` or any other probe that dumps values — a tool result is kept in the operator's shell history and any transcript this runbook is captured in |
 | B | Lago billable metrics seeded | `curl -sH "Authorization: Bearer $LAGO_API_KEY" https://jk-lago-api.fly.dev/api/v1/billable_metrics \| jq '.billable_metrics[].code' \| sort -u` includes `broker.publish.messages`, `broker.consume.bytes`, `broker.topics.active`, `tool_invoked`, `api.requests` |
 | C | Cutline `billing_customers.tenant_id` backfill ran | `fly mpg proxy <cutline-pg-cluster> -p 5432 &`, then `psql postgres://.../cutline -c "SELECT count(*) FROM billing_customers WHERE tenant_id IS NULL"` returns `0` |
 | D | MCP apps resumed | `fly apps list -o personal \| grep -E 'jk-mcp-(nwsl\|ecnl)\|jk-sports-mcp'` shows `deployed`, not `suspended`. Resume with `fly scale count 1 -a <app>` if needed |
@@ -904,7 +904,7 @@ test clocks (Developers → Test clocks).
 
 | Step | Failure signal | Likely cause | First check |
 |---|---|---|---|
-| 13.1-A | `grep LOGIN_UI_PORTAL_` returns < 6 lines | Secrets set at the `fly secrets` scope but not on the staging org | `fly secrets list -a jk-login-ui` — any missing key means set it then redeploy |
+| 13.1-A | The `awk` filter prints fewer than 6 names | One or more portal secrets never set, or set on the wrong app | Diff the printed names against the six expected in §13.1-A; `fly secrets set -a jk-login-ui LOGIN_UI_PORTAL_<MISSING>=...` for each gap, then wait for the auto-redeploy. The secret value itself must come from the Stripe dashboard (test-mode Developers → API keys / Webhooks) or the composition-root bundle-price map — never copy a value from one Fly app's secret to another without re-fetching from source |
 | 13.1-E | Stripe webhook deliveries fail with `signature verification failed` | Rotated `LOGIN_UI_PORTAL_STRIPE_WEBHOOK_SECRET` without updating the Stripe endpoint | Re-copy the signing secret from the Stripe dashboard and `fly secrets set` with the new value |
 | 13.2-2 | `portal.checkout.started` missing | Browser hit a stale `/portal/plans` cache or `BUNDLE_PRICES_JSON` has a stale `price_id` Stripe no longer recognizes | Reload with `?nocache=<ts>`; cross-check the four `price_...` ids against Stripe → Products → Prices |
 | 13.2-4 | `has_failures=true` | One or more `/internal/provision` calls failed. The `results` map names the offending bundle | `fly logs -a jk-sports-gateway` (cutline bundles) or `fly logs -a jk-holocron` (holocron bundle) for the matching `/internal/provision` 4xx/5xx; cutline's common cause is prerequisite C still pending |
