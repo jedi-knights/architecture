@@ -9,6 +9,7 @@ managed broker, MCP tool access, and future services.
 - **Deploy:** Fly.io (planned, Phase 1)
 - **Status:** Design approved 2026-12-18. Phase 1 scope locked.
 - **Plan file (internal):** `~/.claude/plans/now-i-want-people-moonlit-karp.md`
+- **Bundle catalog:** [`portal-bundles.md`](portal-bundles.md) — authoritative bundle IDs per backend, how dispatch routes them, how to compose `LOGIN_UI_PORTAL_BUNDLE_PRICES_JSON` and `LOGIN_UI_PORTAL_CATALOG_JSON`.
 
 ## Why it exists in this portfolio
 

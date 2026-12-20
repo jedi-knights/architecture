@@ -851,6 +851,13 @@ with `tenant_id not nullable`; the cutline line item lands in the
 `AggregateResult.Err` map rather than provisioning. Diagnose via
 `fly logs -a jk-login-ui \| grep portal.checkout.completed`.
 
+Bundle IDs that go into `LOGIN_UI_PORTAL_BUNDLE_PRICES_JSON` and
+`LOGIN_UI_PORTAL_CATALOG_JSON` are pinned per-backend — see
+[`portal-bundles.md`](portal-bundles.md). Use the catalog there as
+the source of truth; the plan file's short-form examples
+(`oauth-pro`, `cutline-tier-2`, etc.) are pre-drift and will 404 on
+every backend.
+
 ### 13.2 Checkout + four-backend fan-out
 
 Each step's pass is the exact log line or HTTP status in the right-hand
