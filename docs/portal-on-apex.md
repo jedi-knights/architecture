@@ -163,14 +163,16 @@ non-existent upstream and every non-portal request on
   `https://jk-login-ui.fly.dev/reset-password?token={{token}}` to
   `https://jedi-knights.tech/portal/reset-password?token={{token}}`.
   This is the only production env var carrying the old hostname in
-  user-facing content today; the CORS allowlist and OAuth-redirect
-  surface are both empty of login-ui-hostname entries (see the audit
-  subsection below).
-- **`jk-auth-server`**: CORS allowlist adds the apex origin;
-  `jk-login-ui.fly.dev` stays in the allowlist until Phase 3. No
-  `AUTH_LOGIN_UI_URL` to update — authorization_code is not yet
-  deployed. When it lands, wire the apex URL directly; never stage
-  via `jk-login-ui.fly.dev`.
+  user-facing content today; the OAuth-redirect surface is empty of
+  login-ui-hostname entries and the fleet has no CORS middleware to
+  update (see the audit subsection below).
+- **`jk-auth-server`**: no `AUTH_LOGIN_UI_URL` to update today —
+  authorization_code is not yet deployed. When it lands, wire the
+  apex URL directly; never stage via `jk-login-ui.fly.dev`. (The
+  trajectory previously listed a "CORS allowlist adds apex origin"
+  step here. Audit found no CORS middleware anywhere in the fleet
+  — `go-platform/httpmw.Stack` has none, auth-server registers none,
+  no `Access-Control-*` references in the repo. Step dropped.)
 
 Success criterion: a prospect reaches `jedi-knights.tech/portal/sign-in`,
 signs in, completes Stripe checkout, lands on
@@ -311,6 +313,15 @@ Evidence:
   runbook §12 convention `redirect_uris: []`.
 - **No `jedi-knights.tech` references in `identity-platform-go`**
   (grep clean) — every apex mention is still aspirational.
+- **No CORS middleware anywhere in the fleet.** `go-platform/httpmw/
+  Stack` (RequestID → TraceID → Recovery → Logging) has no CORS
+  step; `services/auth-server/` registers no CORS of its own; grep
+  for `Access-Control-*` across the repo returns zero hits. The
+  "add apex origin to auth-server CORS allowlist" step the
+  trajectory originally listed is a no-op — there is no allowlist.
+  Fleet doesn't need CORS at Phase 1 because
+  `/.well-known/openid-configuration` is served same-origin through
+  `jk-api-gateway` once DNS cuts over.
 
 The actual jk-login-ui.fly.dev hostname surface in the repo:
 
@@ -412,14 +423,15 @@ Pre-cutover trap worth flagging now:
 
 ### Phase 3 — Retire the standalone hostname
 
-Remove `jk-login-ui.fly.dev` from `jk-auth-server`'s CORS allowlist
-and from any in-repo docs that still link to it. (The OAuth-redirect
-allowlist is empty of login-ui-hostname entries per the Phase 1
-audit — no cleanup there.) The Fly app itself remains — it is the
-origin the gateway proxies to — and Fly's auto-attached
-`<app>.fly.dev` hostname stays live for as long as the app exists.
-"Retired" here means "undocumented and dropped from allowlists," not
-"unroutable." That self-heals the stale-email case: any password
+Remove `jk-login-ui.fly.dev` from any in-repo docs that still link
+to it. (Neither CORS nor OAuth-redirect allowlists need cleanup —
+the fleet has no CORS middleware and no OAuth clients with browser-
+flow redirect URIs exist; both findings in the Phase 1 audit
+subsection.) The Fly app itself remains — it is the origin the
+gateway proxies to — and Fly's auto-attached `<app>.fly.dev`
+hostname stays live for as long as the app exists. "Retired" here
+means "undocumented," not "unroutable." That self-heals the stale-
+email case: any password
 reset email sent before cutover continues to resolve through its
 TTL even if a user clicks post-cutover.
 
