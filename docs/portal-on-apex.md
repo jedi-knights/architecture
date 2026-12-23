@@ -1,9 +1,10 @@
 # Portal on apex (subpath mount under jedi-knights.tech)
 
 Make `login-ui`'s sign-in, sign-up, and dashboard flows reachable as
-subpaths of the apex domain — `jedi-knights.tech/login`, `/signup`,
-`/account` — rather than at `jk-login-ui.fly.dev`. Match the apex
-site's visual identity so the subpath feels like one product, not two.
+subpaths of the apex domain — `jedi-knights.tech/portal/sign-in`,
+`/portal/sign-up`, `/portal/dashboard` — rather than at
+`jk-login-ui.fly.dev`. Match the apex site's visual identity so the
+subpath feels like one product, not two.
 
 - **Affected services:** `jk-api-gateway`, [`login-ui`](identity-platform-go.md)
 - **Affected apex site:** [`jedi-knights.tech`](jedi-knights-tech.md) (Hugo + Ananke)
@@ -38,9 +39,11 @@ Keep today's internal shape (`login-ui` on Fly, `jedi-knights.tech` as
 a Hugo static site). Change two things:
 
 - **`jk-api-gateway` owns `jedi-knights.tech`.** It terminates TLS for
-  the apex, routes `/`, `/posts/*`, `/en/*` etc. to the static Hugo
-  origin; routes `/login*`, `/signup*`, `/account*` and their asset
-  prefix to `login-ui`.
+  the apex, routes `/portal/*` and `/assets/portal/*` to `login-ui`
+  (both with `strip_prefix: ""` so the full path reaches the service),
+  and routes everything else (`/`, `/posts/*`, `/en/*`, `/theme/*`,
+  `/assets/apex/*`) to the Hugo origin via a `path_prefix: "/"`
+  catch-all.
 - **A shared CSS "theme bundle"** served from a stable URL on the apex
   origin; `login-ui`'s HTML templates `<link>` it. One edit updates
   both surfaces.
@@ -66,16 +69,14 @@ graph LR
 
     subgraph Origins
         Hugo[Hugo static origin<br/>/, /posts/*, /en/*]
-        LoginUI[login-ui<br/>/login*, /signup*, /account*]
+        LoginUI[login-ui<br/>/portal/sign-in, /portal/sign-up,<br/>/portal/dashboard, /portal/billing/*]
         ThemeCSS[/theme/jk.css<br/>shared tokens + chrome/]
     end
 
     User -->|HTTPS jedi-knights.tech| Gateway
 
-    Gateway -->|/, /posts/*, /en/*| Hugo
-    Gateway -->|/login*, /signup*, /account*| LoginUI
-    Gateway -->|/theme/*, /assets/apex/*| Hugo
-    Gateway -->|/assets/portal/*| LoginUI
+    Gateway -->|/portal/*, /assets/portal/*| LoginUI
+    Gateway -->|/ catch-all, /theme/*, /assets/apex/*| Hugo
 
     LoginUI -. link rel=stylesheet .-> ThemeCSS
     Hugo -. link rel=stylesheet .-> ThemeCSS
@@ -89,12 +90,13 @@ graph LR
 - **`login-ui` is subpath-native.** Template `action=` / `href=` and
   the two Go URL-builder helpers (`signup.go:146`,
   `portal_dashboard.go:103`) emit paths through a configurable prefix
-  (`PORTAL_BASE_PATH`, default `""` for the current standalone
-  deploy). The gateway passes the full path through — no
-  `StripPrefix` at the edge. The service may strip internally
-  (`http.StripPrefix(basePath, mux)` at the composition root) so
-  `routes.go`'s existing patterns stay unchanged — the prohibition is
-  on edge stripping, not on in-service stripping.
+  (`PORTAL_BASE_PATH`: default `""` for the current standalone
+  deploy; set to `/portal` under the apex mount). The gateway passes
+  the full path through — no `StripPrefix` at the edge. The service
+  may strip internally (`http.StripPrefix(basePath, mux)` at the
+  composition root) so `routes.go`'s existing patterns stay unchanged
+  — the prohibition is on edge stripping, not on in-service
+  stripping.
 - **Asset path discipline.** `/assets/portal/*` → `login-ui`;
   `/assets/apex/*` → Hugo; `/theme/*` → Hugo. Prefixes are disjoint so
   the gateway router stays trivial and asset collisions are
@@ -118,11 +120,12 @@ graph LR
 
 Changes, grouped by repo:
 
-- **`jk-api-gateway`**: Fly certificate for `jedi-knights.tech` and
-  `www.jedi-knights.tech`; four new path-prefix routes (`/login`,
-  `/signup`, `/account`, `/assets/portal`) → `login-ui`; one catch-all
-  route to the Hugo origin. DNS A/AAAA records on `jedi-knights.tech`
-  point to the gateway.
+- **`jk-api-gateway`**: `fly certs add` for `jedi-knights.tech` and
+  `www.jedi-knights.tech` on `jk-api-gateway` (operator step, no code
+  change); two new `gateway.yaml` route blocks (`/portal` and
+  `/assets/portal` → `login-ui`, both with `strip_prefix: ""`), plus a
+  `path_prefix: "/"` catch-all → Hugo origin. DNS A/AAAA records on
+  `jedi-knights.tech` point to the gateway. No gateway Go change.
 - **`identity-platform-go/services/login-ui`**: new
   `PORTAL_BASE_PATH` + `SESSION_COOKIE_DOMAIN` env vars; one mux wrap
   (`http.StripPrefix(basePath, mux)`) at the composition root so
@@ -136,9 +139,10 @@ Changes, grouped by repo:
 - **`jk-auth-server`**: CORS allowlist adds the apex origin;
   `jk-login-ui.fly.dev` stays in the allowlist until Phase 3.
 
-Success criterion: a prospect reaches `jedi-knights.tech/login`, signs
-in, completes Stripe checkout, lands on `jedi-knights.tech/account`,
-and nothing on `jk-login-ui.fly.dev` is required for the flow.
+Success criterion: a prospect reaches `jedi-knights.tech/portal/sign-in`,
+signs in, completes Stripe checkout, lands on
+`jedi-knights.tech/portal/dashboard`, and nothing on
+`jk-login-ui.fly.dev` is required for the flow.
 
 #### Sizing — `login-ui` prefix audit (2026-12-22)
 
@@ -170,6 +174,73 @@ URL, or the operator-configured `billingSuccessURL` / validated
 `return_to`. None embed a hardcoded `login-ui` path.
 
 One PR in `identity-platform-go`. No ADR needed.
+
+#### Sizing — `jk-api-gateway` router audit (2026-12-22)
+
+Audited `api-gateway` on `main` (commit `6041320`). The gateway is
+shaped exactly for this — Phase 1 is a `gateway.yaml` edit, no Go
+change.
+
+What the router already supports:
+
+- **Config-driven ordered path-prefix routing.** `gateway.yaml`'s
+  `routes:` list is matched by `internal/application/router.go`
+  (34 lines) — longest-prefix-wins via `sort.Slice` on
+  `len(PathPrefix)` descending, first `HasPrefix` match wins. A
+  `path_prefix: "/"` entry sorts last and functions as the catch-all
+  (no code change needed to introduce the Hugo fallback).
+- **`strip_prefix: ""` is the house idiom.** All 10 current routes
+  pass the full path through; the per-route `StripPrefix` field is
+  implemented in `internal/adapters/outbound/proxy/transport.go:65`
+  but intentionally unused across the fleet. The trajectory's
+  no-edge-stripping invariant is already baseline behavior, not an
+  exception being carved out.
+- **Direct precedent.** The `holocron-ui` route (the trailing block
+  in `gateway.yaml`) is the exact pattern needed — a UI with
+  `basePath` baked in, mounted at a prefix, `strip_prefix: ""` — and
+  its comment literally says "the Next.js build bakes
+  basePath=/holocron so the forwarded request path stays intact."
+  Portal-on-apex is the same shape, s/holocron/portal/.
+- **Also in place:** per-route timeout, `websocket: true` (not needed
+  here but useful if dashboard grows SSE), JWT middleware with
+  `public_paths` bypass, CORS, rate-limit, circuit-breaker, cache,
+  retry — none gating.
+
+Phase 1 `gateway.yaml` diff, concretely:
+
+- Two new route blocks — `portal` (`path_prefix: /portal`) and
+  `portal-assets` (`path_prefix: /assets/portal`), both pointing at
+  `http://jk-login-ui.internal:<port>` with `strip_prefix: ""`.
+- One new route block — `apex` (`path_prefix: /`) pointing at the
+  Hugo origin, also `strip_prefix: ""`.
+- TLS: operator runs `fly certs add jedi-knights.tech jk-api-gateway`
+  and the `www.*` variant. `fly.toml` already has
+  `force_https = true`; no edit needed.
+
+Traps to flag inline when the config PR lands:
+
+- **Auth middleware `public_paths`.** Currently lists `/auth/login`
+  and `/auth/register` (aspirational). If gateway auth is ever
+  enabled, the portal prefix must be added or every portal GET is a
+  401.
+- **`/health` collision.** Both gateway and login-ui serve `/health`.
+  Not a problem under `/portal/*` mount — the login-ui `/health` is
+  reachable only on its own origin. Flag for completeness.
+
+Pre-Phase-1 unknowns (gating the config PR):
+
+- **Hugo origin URL.** [`jedi-knights-tech.md`](jedi-knights-tech.md)
+  says "Deploy: TBD (plain static hosting)." The catch-all needs
+  *some* upstream URL — Fly (`.flycast` / `.internal`), Cloudflare
+  Pages, S3, or similar. Phase 1 cannot ship until Hugo lives
+  somewhere.
+- **`login-ui` internal hostname + port.** The current Fly app is
+  external-only at `jk-login-ui.fly.dev`; confirm its `.internal` /
+  `.flycast` address and `internal_port` from
+  `identity-platform-go/services/login-ui/fly.toml` before writing
+  the route block.
+
+No ADR needed. One PR in `api-gateway`.
 
 ### Phase 2 — Shared theme
 
@@ -222,9 +293,6 @@ retired.
   Ananke the theme bundle starts from the theme's compiled output; if
   there are overrides under `jedi-knights.tech/assets/`, those are the
   extraction target.
-- **What is `jk-api-gateway`'s router shape today?** Whether it
-  supports path-prefix routing out of the box or needs a config /
-  code change determines whether Phase 1 is one PR or two.
 
 ## Reference
 
