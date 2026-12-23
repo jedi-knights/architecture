@@ -101,9 +101,11 @@ graph LR
   `/assets/apex/*` → Hugo; `/theme/*` → Hugo. Prefixes are disjoint so
   the gateway router stays trivial and asset collisions are
   impossible.
-- **OAuth redirect URIs come from one list.** Every client registered
-  in `jk-client-registry-service` uses the apex URL; the
-  `jk-login-ui.fly.dev` host is retired from allowlists at Phase 3.
+- **OAuth redirect URIs come from one list.** No current clients
+  have browser-flow URIs — the registry today holds only
+  `client_credentials` clients with empty `redirect_uris`. When
+  browser-flow (`authorization_code`) clients eventually land, their
+  registered URIs use the apex only.
 - **The theme bundle is the source of truth** for colors, typography,
   and shared chrome. No parallel token set inside `login-ui`'s
   template directory.
@@ -134,10 +136,20 @@ Changes, grouped by repo:
   Go URL builders (`signup.go:146`, `portal_dashboard.go:103`)
   prefixed; the reset-challenge cookie's `Path` either threaded or
   widened to `/`.
-- **`jk-client-registry-service`**: operator step — update OAuth
-  redirect URIs for every client that lands on the portal.
+- **`jk-identity-service`**: flip
+  `IDENTITY_EMAIL_PASSWORD_RESET_URL_TEMPLATE` in
+  `fly.identity-service.toml` from
+  `https://jk-login-ui.fly.dev/reset-password?token={{token}}` to
+  `https://jedi-knights.tech/portal/reset-password?token={{token}}`.
+  This is the only production env var carrying the old hostname in
+  user-facing content today; the CORS allowlist and OAuth-redirect
+  surface are both empty of login-ui-hostname entries (see the audit
+  subsection below).
 - **`jk-auth-server`**: CORS allowlist adds the apex origin;
-  `jk-login-ui.fly.dev` stays in the allowlist until Phase 3.
+  `jk-login-ui.fly.dev` stays in the allowlist until Phase 3. No
+  `AUTH_LOGIN_UI_URL` to update — authorization_code is not yet
+  deployed. When it lands, wire the apex URL directly; never stage
+  via `jk-login-ui.fly.dev`.
 
 Success criterion: a prospect reaches `jedi-knights.tech/portal/sign-in`,
 signs in, completes Stripe checkout, lands on
@@ -242,6 +254,56 @@ Pre-Phase-1 unknowns (gating the config PR):
 
 No ADR needed. One PR in `api-gateway`.
 
+#### Sizing — OAuth clients audit (2026-12-22)
+
+Audited `identity-platform-go` on `main`. The "does any OAuth client
+need both hostnames during cutover?" open question turns out to rest
+on a false premise — **there are no OAuth clients with browser-flow
+redirect URIs today, and none will exist through Phase 1.**
+
+Evidence:
+
+- **Authorization_code is not deployed.** `fly.auth-server.toml`'s
+  `[env]` block has no `AUTH_LOGIN_UI_URL`.
+  `services/auth-server/internal/container/container.go:774` treats
+  that as "login-ui not wired" — the authcode issuer returns nil and
+  `HasLoginUI: false`. The fly.toml comment is explicit: "Phase 1
+  deploys only auth-server + client-registry-service +
+  token-introspection-service, serving `client_credentials` grants
+  for a machine-to-machine consumer (cutline)."
+- **All currently-registered clients are `client_credentials` with
+  empty `redirect_uris`** by construction. The only client with
+  evidence in the workstream history (verify-metering probe,
+  `client_id = 21362c138f5e4257ab0ee3fbb4f4b5e1`, registered
+  2026-10-25) has `grant_types: ["client_credentials"]` and per
+  runbook §12 convention `redirect_uris: []`.
+- **No `jedi-knights.tech` references in `identity-platform-go`**
+  (grep clean) — every apex mention is still aspirational.
+
+The actual jk-login-ui.fly.dev hostname surface in the repo:
+
+- `fly.login-ui.toml` (lines 5, 45, 49) — the service's own Fly
+  config. Non-production-user-facing — comments and app name.
+- `fly.identity-service.toml:25` —
+  `IDENTITY_EMAIL_PASSWORD_RESET_URL_TEMPLATE`. **The only
+  user-facing env var carrying the hostname today.** Flipped in the
+  Phase 1 changes list above.
+- `README.md:559` — doc.
+
+Forward-looking: when authorization_code lands, set
+`AUTH_LOGIN_UI_URL` on `jk-auth-server` directly to the apex URL
+(`https://jedi-knights.tech`). Do not stage via
+`jk-login-ui.fly.dev` — the hostname flip would be unnecessary
+rework. Container.go:784 constructs it as
+`strings.TrimRight(cfg.LoginUI.URL, "/") + "/device"` for the OIDC
+`end_session_endpoint`, so the value needs to be the browser-facing
+apex origin, not an `.internal` host.
+
+Sized as one env-var edit in `fly.identity-service.toml`. No
+registry mutations. The Phase 1 `jk-client-registry-service` step
+originally scoped in the trajectory is a no-op today and has been
+replaced above.
+
 ### Phase 2 — Shared theme (realize DESIGN.md)
 
 Compile the YAML tokens in `jedi-knights.tech`'s `DESIGN.md`
@@ -318,10 +380,16 @@ Pre-cutover trap worth flagging now:
 
 ### Phase 3 — Retire the standalone hostname
 
-Remove `jk-login-ui.fly.dev` from CORS, OAuth allowlists, and any
-in-repo docs that still link to it. The Fly app itself remains — it
-is the origin the gateway proxies to. Only the public hostname is
-retired.
+Remove `jk-login-ui.fly.dev` from `jk-auth-server`'s CORS allowlist
+and from any in-repo docs that still link to it. (The OAuth-redirect
+allowlist is empty of login-ui-hostname entries per the Phase 1
+audit — no cleanup there.) The Fly app itself remains — it is the
+origin the gateway proxies to — and Fly's auto-attached
+`<app>.fly.dev` hostname stays live for as long as the app exists.
+"Retired" here means "undocumented and dropped from allowlists," not
+"unroutable." That self-heals the stale-email case: any password
+reset email sent before cutover continues to resolve through its
+TTL even if a user clicks post-cutover.
 
 ## Decision gates
 
@@ -347,13 +415,6 @@ retired.
   `jedi-knights` into class names an RP-branded override would need to
   reach — but that is a constraint on the Phase 2 realization, not a
   separate phase.
-
-## Open questions
-
-- **Does any OAuth client need both hostnames during cutover?** If
-  yes, Phase 3 slips until every client is migrated — and the CORS /
-  allowlist cleanup becomes a per-client checklist rather than a
-  single operator step.
 
 ## Reference
 
