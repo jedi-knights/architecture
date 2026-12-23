@@ -62,6 +62,13 @@ What it *does* share:
   framework, consistent with the architecture repo's "pure Markdown"
   convention.
 
+## Related trajectories
+
+- [`portal-on-apex.md`](portal-on-apex.md) — proposed subpath mount of
+  the portal (`/login`, `/signup`, `/account`) under this site's
+  apex, plus a shared theme bundle so both surfaces share colors and
+  chrome. Design draft, not scheduled.
+
 ## Reference
 
 - Hugo docs: [`gohugo.io`](https://gohugo.io/)
