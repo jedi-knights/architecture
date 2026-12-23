@@ -56,6 +56,7 @@ Alternatives considered and rejected:
 | **Reverse-proxy inside `login-ui`** (serve `/` by proxying the Hugo build from the identity service) | Puts a static-site-serving concern inside a Go identity service. Wrong layer. |
 | **Rebuild apex as a framework app that embeds the portal** | High rebuild cost for a visual-alignment problem. Hugo stays fit-for-purpose for marketing content. |
 | **Copy the apex CSS into `login-ui`** | Drifts the day someone touches the apex theme. Eliminating a shared source is the entire point of this trajectory. |
+| **Keep apex on S3** (current `aws s3 sync` deploy) or **S3 + CloudFront** for the Hugo origin | Public-internet hop from gateway to origin + the only non-6PN upstream in `gateway.yaml`; two vendors in the apex cold path. Replaced by a `jk-apex` static container on Fly — see Phase 1 and the gateway audit subsection. |
 
 ## Shape at a glance
 
@@ -68,7 +69,7 @@ graph LR
     end
 
     subgraph Origins
-        Hugo[Hugo static origin<br/>/, /posts/*, /en/*]
+        Hugo[jk-apex<br/>caddy:alpine Hugo static<br/>/, /posts/*, /en/*]
         LoginUI[login-ui<br/>/portal/sign-in, /portal/sign-up,<br/>/portal/dashboard, /portal/billing/*]
         ThemeCSS[/theme/jk.css<br/>shared tokens + chrome/]
     end
@@ -120,14 +121,34 @@ graph LR
 
 ### Phase 1 — Subpath mount (functional, un-themed)
 
-Changes, grouped by repo:
+Changes, grouped by repo. The `jk-apex` deploy must land before the
+gateway config PR, otherwise the catch-all route points at a
+non-existent upstream and every non-portal request on
+`jedi-knights.tech` returns 502.
 
+- **`jedi-knights.tech` (new Fly app `jk-apex`)**: bake the Hugo
+  `public/` build into a static container (`FROM caddy:alpine` with
+  `COPY public /srv` and the default `caddy file-server --root /srv
+  --listen :8080` entrypoint is enough), deploy as `jk-apex` to Fly
+  in `iad`, `[http_service] internal_port = 8080`, always-on
+  (`auto_stop_machines = false`, `min_machines_running = 2`) to
+  match the other apex-adjacent services. Flip `hugo.toml`'s
+  `baseURL` from `'https://example.org/'` to
+  `'https://jedi-knights.tech/'` in the same PR. Rewire
+  `.github/workflows/ci.yml`'s deploy job from `aws s3 sync` to
+  `fly deploy -c fly.apex.toml` — the current workflow also has a
+  latent bug (`--baseURL "${{ steps.pages.outputs.base_url }}/"`
+  references a `pages` step that is never defined; Hugo builds with
+  an empty baseURL today), which the rewrite fixes incidentally.
+  Decommission `s3://jedi-knights.tech` and the repo's AWS
+  credentials afterward.
 - **`jk-api-gateway`**: `fly certs add` for `jedi-knights.tech` and
   `www.jedi-knights.tech` on `jk-api-gateway` (operator step, no code
   change); two new `gateway.yaml` route blocks (`/portal` and
-  `/assets/portal` → `login-ui`, both with `strip_prefix: ""`), plus a
-  `path_prefix: "/"` catch-all → Hugo origin. DNS A/AAAA records on
-  `jedi-knights.tech` point to the gateway. No gateway Go change.
+  `/assets/portal` → `jk-login-ui.internal:8087`, both with
+  `strip_prefix: ""`), plus a `path_prefix: "/"` catch-all →
+  `jk-apex.internal:8080`. DNS A/AAAA records on `jedi-knights.tech`
+  point to the gateway. No gateway Go change.
 - **`identity-platform-go/services/login-ui`**: new
   `PORTAL_BASE_PATH` + `SESSION_COOKIE_DOMAIN` env vars; one mux wrap
   (`http.StripPrefix(basePath, mux)`) at the composition root so
@@ -227,8 +248,9 @@ Phase 1 `gateway.yaml` diff, concretely:
   always-on (`auto_stop_machines = false`, `min_machines_running =
   2`) so `.internal` works without `.flycast` auto-wake; port 8087
   matches both `LOGIN_UI_SERVER_PORT` and `internal_port`.
-- One new route block — `apex` (`path_prefix: /`) pointing at the
-  Hugo origin, also `strip_prefix: ""`.
+- One new route block — `apex` (`path_prefix: /`) pointing at
+  `http://jk-apex.internal:8080` (the new Hugo static container on
+  Fly), also `strip_prefix: ""`.
 - TLS: operator runs `fly certs add jedi-knights.tech jk-api-gateway`
   and the `www.*` variant. `fly.toml` already has
   `force_https = true`; no edit needed.
@@ -243,15 +265,26 @@ Traps to flag inline when the config PR lands:
   Not a problem under `/portal/*` mount — the login-ui `/health` is
   reachable only on its own origin. Flag for completeness.
 
-Pre-Phase-1 unknown (gating the config PR):
+Hugo origin decision (2026-12-22): **`jk-apex` on Fly** — static
+container serving the compiled `public/` dir, same-region (`iad`) as
+the gateway, reachable over 6PN at `http://jk-apex.internal:8080`.
+Rationale: matches the house pattern (every apex-adjacent service is
+already on Fly over 6PN), collapses two trust boundaries (public-
+internet hop to S3 + S3 IAM) into one (Fly 6PN), and `strip_prefix:
+""` + `path_prefix: "/"` catch-all is designed around an internal
+origin — a public-internet upstream would be the only such route in
+`gateway.yaml` and the inconsistency is itself a smell. Rejected:
+S3 direct (HTTP-only website endpoint, no CDN) and S3 + CloudFront
+(two vendors in the apex cold path, raw-distribution-domain required
+to avoid a `jedi-knights.tech` alias loop, invalidations become part
+of deploy). The existing AWS deploy infrastructure
+(`.github/workflows/ci.yml`'s `aws s3 sync` step,
+`s3://jedi-knights.tech` bucket, repo's `AWS_ACCESS_KEY_ID` secrets)
+is decommissioned as part of the Phase 1 `jk-apex` deploy (see the
+Phase 1 changes list above).
 
-- **Hugo origin URL.** [`jedi-knights-tech.md`](jedi-knights-tech.md)
-  says "Deploy: TBD (plain static hosting)." The catch-all needs
-  *some* upstream URL — Fly (`.flycast` / `.internal`), Cloudflare
-  Pages, S3, or similar. Phase 1 cannot ship until Hugo lives
-  somewhere.
-
-No ADR needed. One PR in `api-gateway`.
+No ADR needed. One PR in `api-gateway`, one PR in `jedi-knights.tech`
+(the `jk-apex` deploy).
 
 #### Sizing — OAuth clients audit (2026-12-22)
 

@@ -5,7 +5,12 @@ Hugo-based marketing / landing site for the Jedi Knights portfolio.
 - **Repo:** [`jedi-knights/jedi-knights.tech`](https://github.com/jedi-knights/jedi-knights.tech)
 - **Static site generator:** [Hugo](https://gohugo.io/)
 - **Theme:** [Ananke](https://themes.gohugo.io/themes/gohugo-theme-ananke/) (git submodule)
-- **Deploy:** TBD (plain static hosting)
+- **Deploy:** Fly.io — `jk-apex` serves the compiled `public/` dir
+  as a static container (`caddy:alpine`), reachable at
+  `jk-apex.internal:8080` over 6PN. The gateway
+  (`jk-api-gateway`) routes everything that is not `/portal/*` to it
+  once the apex path-mount lands. See
+  [`portal-on-apex.md`](portal-on-apex.md).
 
 ## Why it exists in this portfolio
 
@@ -33,7 +38,7 @@ jedi-knights.tech/
 ├── assets/              # images, favicon, CSS overrides
 ├── config.toml          # legacy config
 ├── hugo.toml            # current Hugo config
-└── .github/workflows/   # (TBD deploy pipeline)
+└── .github/workflows/   # ci.yml: Hugo build + fly deploy (jk-apex)
 ```
 
 Local preview:
