@@ -87,10 +87,14 @@ graph LR
   use `Domain=jedi-knights.tech`. The apex site today sets no cookies;
   keep it that way so the apex never accidentally re-scopes a session.
 - **`login-ui` is subpath-native.** Template `action=` / `href=` and
-  Go handler redirects are generated from a configurable prefix
+  the two Go URL-builder helpers (`signup.go:146`,
+  `portal_dashboard.go:103`) emit paths through a configurable prefix
   (`PORTAL_BASE_PATH`, default `""` for the current standalone
   deploy). The gateway passes the full path through — no
-  `StripPrefix` at the edge.
+  `StripPrefix` at the edge. The service may strip internally
+  (`http.StripPrefix(basePath, mux)` at the composition root) so
+  `routes.go`'s existing patterns stay unchanged — the prohibition is
+  on edge stripping, not on in-service stripping.
 - **Asset path discipline.** `/assets/portal/*` → `login-ui`;
   `/assets/apex/*` → Hugo; `/theme/*` → Hugo. Prefixes are disjoint so
   the gateway router stays trivial and asset collisions are
@@ -119,10 +123,14 @@ Changes, grouped by repo:
   `/signup`, `/account`, `/assets/portal`) → `login-ui`; one catch-all
   route to the Hugo origin. DNS A/AAAA records on `jedi-knights.tech`
   point to the gateway.
-- **`identity-platform-go/services/login-ui`**: new `PORTAL_BASE_PATH`
-  env var; template helpers and Go handlers thread the prefix through
-  every generated URL and redirect target; session cookie `Domain`
-  read from env.
+- **`identity-platform-go/services/login-ui`**: new
+  `PORTAL_BASE_PATH` + `SESSION_COOKIE_DOMAIN` env vars; one mux wrap
+  (`http.StripPrefix(basePath, mux)`) at the composition root so
+  `routes.go` patterns stay unchanged; one template funcmap helper
+  (`{{ path "/sign-in" }}`) called from 14 attribute sites; the two
+  Go URL builders (`signup.go:146`, `portal_dashboard.go:103`)
+  prefixed; the reset-challenge cookie's `Path` either threaded or
+  widened to `/`.
 - **`jk-client-registry-service`**: operator step — update OAuth
   redirect URIs for every client that lands on the portal.
 - **`jk-auth-server`**: CORS allowlist adds the apex origin;
@@ -131,6 +139,37 @@ Changes, grouped by repo:
 Success criterion: a prospect reaches `jedi-knights.tech/login`, signs
 in, completes Stripe checkout, lands on `jedi-knights.tech/account`,
 and nothing on `jk-login-ui.fly.dev` is required for the flow.
+
+#### Sizing — `login-ui` prefix audit (2026-12-22)
+
+Audited `services/login-ui/internal/adapters/inbound/http/` on
+identity-platform-go `main`. The service is not prefix-tolerant today
+— 32 hardcoded sites — but nothing is structurally stuck. Grouped:
+
+- **14 template sites** across 9 files in `.../http/templates/`
+  (`sign-in.html`, `sign-up.html`, `forgot-password.html`,
+  `reset-password.html`, `device.html`, `accounts.html`, `plans.html`,
+  `portal-plans.html`, plus a cross-reference in `sign-in.html`→
+  `/sign-up` etc.). All are `href=` / `action=` attributes on absolute
+  paths. Migrate via one template funcmap helper
+  (`{{ path "/sign-in" }}`).
+- **15 route patterns** in `routes.go`. No edit needed if the
+  composition root wraps the mux in `http.StripPrefix(basePath, mux)`
+  — patterns stay as-is.
+- **2 Go URL builders** — `signup.go:146` (`/billing/plans?` + query)
+  and `portal_dashboard.go:103` (`/billing/portal?subject=` + ...).
+  Prefix both.
+- **1 cookie `Path`** — `password_reset.go:309` scopes
+  `resetChallengeCookie` to `/reset-password`. Either thread the
+  prefix or widen to `/` (looser scope, fewer env dependencies).
+
+Not a concern — `base.html` has no `/assets/*` reference (inline CSS,
+favicon is a data: URI), and the 8 `http.Redirect` callsites all
+target either a parsed `*url.URL` from upstream, a Stripe-returned
+URL, or the operator-configured `billingSuccessURL` / validated
+`return_to`. None embed a hardcoded `login-ui` path.
+
+One PR in `identity-platform-go`. No ADR needed.
 
 ### Phase 2 — Shared theme
 
@@ -175,11 +214,6 @@ retired.
 
 ## Open questions
 
-- **Is `login-ui`'s current template layout prefix-tolerant?** Audit
-  `templates/*.html` and Go handlers in
-  `identity-platform-go/services/login-ui` for hardcoded `/login` /
-  `/signup` strings and absolute asset URLs. This is the gating input
-  for Phase 1 sizing.
 - **Does any OAuth client need both hostnames during cutover?** If
   yes, Phase 3 slips until every client is migrated — and the CORS /
   allowlist cleanup becomes a per-client checklist rather than a
