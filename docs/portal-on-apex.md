@@ -222,7 +222,11 @@ Phase 1 `gateway.yaml` diff, concretely:
 
 - Two new route blocks — `portal` (`path_prefix: /portal`) and
   `portal-assets` (`path_prefix: /assets/portal`), both pointing at
-  `http://jk-login-ui.internal:<port>` with `strip_prefix: ""`.
+  `http://jk-login-ui.internal:8087` with `strip_prefix: ""`.
+  Internal hostname + port confirmed from `fly.login-ui.toml`:
+  always-on (`auto_stop_machines = false`, `min_machines_running =
+  2`) so `.internal` works without `.flycast` auto-wake; port 8087
+  matches both `LOGIN_UI_SERVER_PORT` and `internal_port`.
 - One new route block — `apex` (`path_prefix: /`) pointing at the
   Hugo origin, also `strip_prefix: ""`.
 - TLS: operator runs `fly certs add jedi-knights.tech jk-api-gateway`
@@ -239,18 +243,13 @@ Traps to flag inline when the config PR lands:
   Not a problem under `/portal/*` mount — the login-ui `/health` is
   reachable only on its own origin. Flag for completeness.
 
-Pre-Phase-1 unknowns (gating the config PR):
+Pre-Phase-1 unknown (gating the config PR):
 
 - **Hugo origin URL.** [`jedi-knights-tech.md`](jedi-knights-tech.md)
   says "Deploy: TBD (plain static hosting)." The catch-all needs
   *some* upstream URL — Fly (`.flycast` / `.internal`), Cloudflare
   Pages, S3, or similar. Phase 1 cannot ship until Hugo lives
   somewhere.
-- **`login-ui` internal hostname + port.** The current Fly app is
-  external-only at `jk-login-ui.fly.dev`; confirm its `.internal` /
-  `.flycast` address and `internal_port` from
-  `identity-platform-go/services/login-ui/fly.toml` before writing
-  the route block.
 
 No ADR needed. One PR in `api-gateway`.
 
