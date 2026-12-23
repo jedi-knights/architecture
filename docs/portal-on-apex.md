@@ -242,14 +242,79 @@ Pre-Phase-1 unknowns (gating the config PR):
 
 No ADR needed. One PR in `api-gateway`.
 
-### Phase 2 — Shared theme
+### Phase 2 — Shared theme (realize DESIGN.md)
 
-Extract the apex's Ananke-derived color palette, type scale, and link
-chrome into `jedi-knights.tech/static/theme/jk.css`. Both the Hugo
-`<head>` and `login-ui`'s base template link it. The apex keeps
-Ananke as the baseline; the portal templates adopt the subset they
-need (CSS variables, button styles, form-field styles, header / footer
-partials).
+Compile the YAML tokens in `jedi-knights.tech`'s `DESIGN.md`
+frontmatter (colors, typography scale, spacing, radius, component
+specs) into CSS custom properties in
+`jedi-knights.tech/static/theme/jk.css`, then realize the 8 named
+components (`button-primary`, `button-ghost`, `card`, `nav-link`,
+etc.) and 4 named rules ("One Accent," "Flat-At-Rest," "Tactile
+Hover," "Measure-Wide") in the same stylesheet.
+
+Both surfaces `<link>` it. The apex adds `<link rel="stylesheet"
+href="/theme/jk.css">` to `layouts/partials/site-style.html` *after*
+Ananke's `GetMainCSS` call, so system rules override Ananke defaults
+where they conflict (links, button fills, accent surfaces) and leave
+Tachyons utilities alone otherwise. The portal's `base.html` adds
+the same `<link>` and starts adopting the component class names;
+its current inline `<style>` block stays as a fallback until a visual
+regression pass confirms every surface renders correctly without it.
+
+Scope guardrails inherited from `DESIGN.md`:
+
+- **No JavaScript framework, no SPA primitives.** The spec itself
+  says "ship new components as Hugo partials/shortcodes with no-JS
+  fallbacks." If Phase 2 scope creep proposes Tailwind, a CSS build
+  step beyond Hugo's `resources.Get`, or a React-anywhere adoption,
+  point at the Do's/Don'ts list in DESIGN.md.
+- **One accent only.** DESIGN.md's "One Accent Rule" caps Honeyed
+  Terracotta (`#c3663a`) to ~10% of any screen, never on backgrounds
+  or borders. Phase 2 must not introduce a second interactive color.
+
+#### Sizing — apex CSS source audit (2026-12-22)
+
+Audited `jedi-knights.tech` on `main` (commit `b1bef37`). The "where
+does the apex's CSS live?" open question has a non-obvious answer:
+the **design system is in `DESIGN.md`** (YAML frontmatter + prose
+rules), but **almost none of it is shipped in CSS yet**.
+
+Shipped state:
+
+- **Hugo pipeline:** Ananke theme's `GetMainCSS` partial concatenates
+  `_tachyons.css` + 4 theme files into one fingerprinted blob served
+  via `layouts/partials/site-style.html`.
+- **Site overrides:** none via `config.toml`'s `custom_css` (empty).
+  No `assets/css/` directory, no `<style>` tags in site `layouts/`,
+  no custom stylesheet.
+- **Only in-repo CSS customization:** 20 lines of `_styles.css`
+  inside the theme directory, scoped to TOC + blockquote only.
+- **Visual identity today = Tachyons utility classes composed inside
+  `layouts/partials/*.html`** (`bg-black`, `near-white`,
+  `measure-wide`, `fw2`, `light-silver`).
+
+Not yet shipped (from `DESIGN.md`):
+
+- **Honeyed Terracotta (`#c3663a`) accent.** Grep across the full
+  repo including compiled theme CSS: the hex appears only in
+  `DESIGN.md`. Link hover and button fill today are Ananke defaults.
+- **The 8 components and 4 named rules** in the DESIGN.md frontmatter
+  — specified, not yet realized.
+
+This reshapes Phase 2. The original framing was "extract what the
+apex already looks like and share it." Reality: the apex is also
+pre-design-system, and `DESIGN.md` is the spec both surfaces need.
+Phase 2's output is a stylesheet that realizes DESIGN.md — a net
+design-system shipment that upgrades both surfaces simultaneously,
+not a cosmetic chore. Stronger case for scheduling Phase 2 close to
+Phase 1 instead of deferring.
+
+Pre-cutover trap worth flagging now:
+
+- **`hugo.toml` `baseURL` is still `https://example.org/`.** Must be
+  flipped to `https://jedi-knights.tech/` before Phase 1 cutover, or
+  absolute URLs in generated content break. Not a Phase 2 concern —
+  flagged here so Phase 1 execution does not miss it.
 
 ### Phase 3 — Retire the standalone hostname
 
@@ -280,7 +345,7 @@ retired.
   template story (`identity-platform-go.md` §login-ui) proceeds
   independently. The theme bundle must not hardcode
   `jedi-knights` into class names an RP-branded override would need to
-  reach — but that is a constraint on the Phase 2 extraction, not a
+  reach — but that is a constraint on the Phase 2 realization, not a
   separate phase.
 
 ## Open questions
@@ -289,10 +354,6 @@ retired.
   yes, Phase 3 slips until every client is migrated — and the CORS /
   allowlist cleanup becomes a per-client checklist rather than a
   single operator step.
-- **Where does the apex's current CSS source live?** If it is pure
-  Ananke the theme bundle starts from the theme's compiled output; if
-  there are overrides under `jedi-knights.tech/assets/`, those are the
-  extraction target.
 
 ## Reference
 
@@ -303,5 +364,7 @@ retired.
   service shape and template layout.
 - [`jedi-knights-tech.md`](jedi-knights-tech.md) — apex Hugo site;
   source of the chrome being shared.
+- `jedi-knights.tech/DESIGN.md` — authoritative design system for the
+  apex (YAML tokens + named rules); the spec Phase 2 realizes.
 - [`operator-runbook.md`](operator-runbook.md) — will gain an
   apex-cutover section when Phase 1 ships.
