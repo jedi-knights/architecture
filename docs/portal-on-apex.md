@@ -8,9 +8,8 @@ subpath feels like one product, not two.
 
 - **Affected services:** `jk-api-gateway`, [`login-ui`](identity-platform-go.md)
 - **Affected apex site:** [`jedi-knights.tech`](jedi-knights-tech.md) (Hugo + Ananke)
-- **Status:** Design draft 2026-12-22. Not scheduled.
-- **Blocks:** nothing shipped today; `jk-login-ui.fly.dev` continues to
-  serve the portal until Phase 3.
+- **Status:** **Phase 1 shipped 2026-12-23**. DNS cutover complete; the gateway serves the apex, `/portal/*` reaches `login-ui`, `/portal/sign-in` 400s on missing `login_challenge` by design (temp workaround: apex nav says "Get started" → `/portal/sign-up`, tracked at [identity-platform-go#329](https://github.com/jedi-knights/identity-platform-go/issues/329) for the real fix). Phase 2 (DESIGN.md realization) and Phase 3 (retire the standalone hostname from docs) remain.
+- **Prior state retired 2026-12-24:** `jedi-knights-website` Fly app destroyed, `s3://jedi-knights.tech` bucket removed, certs detached. The private `jedi-knights/website` source repo still exists; destroy or archive as a separate call.
 
 ## Why it exists in this portfolio
 
@@ -346,6 +345,88 @@ Sized as one env-var edit in `fly.identity-service.toml`. No
 registry mutations. The Phase 1 `jk-client-registry-service` step
 originally scoped in the trajectory is a no-op today and has been
 replaced above.
+
+#### Retrospective — what actually shipped (2026-12-23 / 2026-12-24)
+
+Phase 1 cutover executed over two days. Everything in the original
+plan landed, plus seven items the audits missed or that only
+surfaced during execution. Shipping record for the future reader:
+
+- **`jk-apex` scaffold + first deploy** (`jedi-knights.tech#10`,
+  `fly.apex.toml` + `Dockerfile` with pinned Hugo 0.114 extended +
+  `caddy:alpine`).
+- **CI rewrite from `aws s3 sync` to `fly deploy`** including
+  the `hugo.toml` baseURL flip from `example.org` to the apex
+  (`jedi-knights.tech#11`).
+- **`login-ui` subpath-native refactor** (`identity-platform-go#322`
+  → tag `login-ui/v0.9.0`): new `PORTAL_BASE_PATH`,
+  `SESSION_COOKIE_DOMAIN`, template funcmap `{{ path }}` wired across
+  14 attribute sites, `http.StripPrefix` wrap at `NewRouter`'s seam.
+- **Gateway routes** (`api-gateway#11`): three `gateway.yaml` blocks
+  (`/portal`, `/assets/portal`, `/` catch-all); no gateway Go
+  change.
+- **TLS certs + DNS flip**: `fly certs add` for apex + `www`;
+  `_fly-ownership` TXT + `_acme-challenge` CNAME for pre-validation;
+  Route 53 A/AAAA flipped from `jedi-knights-website` IPs to
+  `jk-api-gateway` IPs. Cert issuance verified `Issued` before
+  traffic flipped; zero downtime.
+- **`identity-service` password-reset URL** flipped
+  (`identity-platform-go#327`) + `jk-identity-service` redeployed.
+
+Surfaced during execution and tracked separately:
+
+- **Internal `/portal/*` prefix collision**
+  (`identity-platform-go#325` → tag `login-ui/v0.9.1`): the
+  trajectory's success-criterion URL `/portal/dashboard` collided
+  with login-ui's internal `/portal/dashboard` route after
+  StripPrefix (strip → `/dashboard` → no handler). Collapsed the
+  three ADR-0033 internal routes (`/portal/plans`, `/portal/checkout`,
+  `/portal/dashboard`) to bare paths so the gateway mount produces
+  clean URLs.
+- **Viper default registration miss**
+  (`identity-platform-go#326`): `PortalConfig.BasePath` and
+  `ServerConfig.SessionCookieDomain` were added to the structs but
+  not to `v.SetDefault(...)`, so `AutomaticEnv` ignored the matching
+  env vars. Fixed one commit later with two `SetDefault` lines.
+- **GitHub secret pipe bug** (fixed in
+  `jedi-knights.tech#12`): `fly tokens create ... | gh secret set
+  --body -` stores a single byte from the pipe. Switched to tmpfile
+  + stdin redirect (`gh secret set --body - < tmpfile`). Debug probe
+  was the only way to see it — the secret is masked in logs.
+- **Apex "Sign in" dead end**
+  (`jedi-knights.tech#14`, follow-up tracked at
+  `identity-platform-go#329`): login-ui's `/sign-in` requires an
+  OAuth `login_challenge` by design and authorization_code is not
+  yet deployed, so a cold click from the apex 400s. Temporary
+  workaround on the apex: "Get started" → `/portal/sign-up` + Caddy
+  `/login` → `/portal/sign-up` (temporary 302, uncached, flipped
+  back when authcode lands).
+- **Pre-cutover content orphan**
+  (`jedi-knights.tech#15`): discovered during pre-destroy audit that
+  a private `jedi-knights/website` repo had been serving the apex.
+  Migrated the unique content (4 essays, 3 legal pages, 4 project
+  cards) into `jedi-knights/jedi-knights.tech` before destroying
+  `jedi-knights-website`.
+- **ADR-0029 drift** (`identity-platform-go#328`): fleet-wide
+  single-machine state on all five internal identity services.
+  Observed during the `jk-identity-service` redeploy. Non-blocking
+  for Phase 1; tracked for the fleet.
+
+Four cross-repo issues track the loose ends:
+
+| Issue | Shape | Blocks |
+|---|---|---|
+| `identity-platform-go#328` | ADR-0029 §2 single-machine drift (5 services) | Nothing user-facing; HA posture |
+| `identity-platform-go#329` | Make `/sign-in` tolerate missing `login_challenge` | Required before flipping apex "Get started" back to "Sign in" |
+| (Phase 2 scope) | Realize DESIGN.md as `/theme/jk.css` consumed by apex + portal | Scheduled separately; see Phase 2 below |
+| (`jedi-knights/website` repo) | Archive or delete | No code dependency; operator call |
+
+Phase 3 retroactively absorbed what was practically a no-op by
+cutover — the Fly app and its DNS entry are already gone (the entire
+`jedi-knights-website` source was decommissioned 2026-12-24). The
+`jk-login-ui.fly.dev` hostname remains live on Fly (always will,
+per Fly's auto-attached-`<app>.fly.dev` behavior); only its mention
+in in-repo docs is being cleaned up as a follow-up pass.
 
 ### Phase 2 — Shared theme (realize DESIGN.md)
 
