@@ -8,8 +8,8 @@ subpath feels like one product, not two.
 
 - **Affected services:** `jk-api-gateway`, [`login-ui`](identity-platform-go.md)
 - **Affected apex site:** [`jedi-knights.tech`](jedi-knights-tech.md) (Hugo + Ananke)
-- **Status:** **Phase 1 shipped 2026-12-23**. DNS cutover complete; the gateway serves the apex, `/portal/*` reaches `login-ui`, `/portal/sign-in` 400s on missing `login_challenge` by design (temp workaround: apex nav says "Get started" → `/portal/sign-up`, tracked at [identity-platform-go#329](https://github.com/jedi-knights/identity-platform-go/issues/329) for the real fix). Phase 2 (DESIGN.md realization) and Phase 3 (retire the standalone hostname from docs) remain.
-- **Prior state retired 2026-12-24:** `jedi-knights-website` Fly app destroyed, `s3://jedi-knights.tech` bucket removed, certs detached. The private `jedi-knights/website` source repo still exists; destroy or archive as a separate call.
+- **Status:** **Phase 1 shipped 2026-12-23**. DNS cutover complete; the gateway serves the apex, `/portal/*` reaches `login-ui`, `/portal/sign-in` 400s on missing `login_challenge` by design (temp workaround: apex nav says "Get started" → `/portal/sign-up`, tracked at [identity-platform-go#329](https://github.com/jedi-knights/identity-platform-go/issues/329) for the real fix). **Phase 2 stages 1, 2, and 3-Surface-1 shipped 2026-12-24** — shared design system at `/theme/jk.css`, linked from both the apex and login-ui, with login-ui's inline palette flipped from dark (slate/sky) to the apex look (near-white + Honeyed Terracotta). Phase 2 remaining: delete login-ui's inline `<style>` in favor of jk.css classes (pure refactor), and migrate the remaining `.jk-*` adoption. Phase 3 (retire the standalone hostname from docs) absorbed into the Phase 1 cutover — orphan infra already destroyed.
+- **Prior state retired 2026-12-24:** `jedi-knights-website` Fly app destroyed, `s3://jedi-knights.tech` bucket removed, certs detached. The private `jedi-knights/website` source repo archived 2026-12-24 with its `FLY_API_TOKEN` secret deleted.
 
 ## Why it exists in this portfolio
 
@@ -501,6 +501,76 @@ Pre-cutover trap worth flagging now:
   flipped to `https://jedi-knights.tech/` before Phase 1 cutover, or
   absolute URLs in generated content break. Not a Phase 2 concern —
   flagged here so Phase 1 execution does not miss it.
+
+#### Retrospective — what shipped in Phase 2 (2026-12-24)
+
+Three stages landed same-day after Phase 1 was declared complete.
+Shape matches the trajectory's original plan (`jk.css` tokens →
+apex link → login-ui link → adoption) with one pragmatic deviation
+noted below.
+
+**Stage 1 — `static/theme/jk.css` + apex `<link>` wiring**
+([`jedi-knights.tech#16`](https://github.com/jedi-knights/jedi-knights.tech/pull/16)).
+9.1 KB stylesheet compiled from `DESIGN.md` frontmatter — 29 CSS
+custom properties on `:root`, 6 named rules enforced via selectors
+(One Accent, Tactile Hover, Flat-At-Rest, Measure-Wide, Reading
+Gray, Thin-Weight Hero), 16 `.jk-*` component classes (prefixed
+to avoid Tachyons/Ananke collisions). `<link>` appended to
+`layouts/partials/site-style.html` *after* Ananke's `GetMainCSS`
+so system rules win on conflicts. The one accent rule is scoped
+`a:not([class*=white]):not([class*=light-silver]):not([class*=moon-gray]):hover`
+to preserve nav/footer color behavior while catching plain content
+links. No visible change to the apex layout — only link hover
+color flips to Honeyed Terracotta on content pages.
+
+**Stage 2 — login-ui `<link>` to `/theme/jk.css`**
+([`identity-platform-go#330`](https://github.com/jedi-knights/identity-platform-go/pull/330)
+→ tag `login-ui/v0.9.3`). Single `<link>` in `templates/base.html`
+after the inline `<style>` block. Visually a no-op — login-ui
+templates still used their own `.form` / `.primary` / `.card`
+classes; Stage 2 only made the apex `--jk-*` tokens *available*
+inside login-ui pages. Under the standalone `jk-login-ui.fly.dev`
+deploy (no apex routing) `/theme/jk.css` 404s; the inline `<style>`
+block is the fallback.
+
+**Stage 3 Surface 1 — flip login-ui's inline palette to the apex**
+([`identity-platform-go#331`](https://github.com/jedi-knights/identity-platform-go/pull/331)
+→ tag `login-ui/v0.10.0`). Pragmatic deviation from the original
+plan: instead of migrating templates markup from `.form` →
+`.jk-form` etc. (and incurring a transition state where some
+surfaces look old and others new), the inline `<style>` block's
+VALUES were rewritten to the apex palette while keeping every
+class name and selector shape intact. Zero template markup change.
+Every login-ui surface (sign-up, sign-in, forgot-password,
+reset-password, device, accounts, plans, dashboard) flipped
+palette at once. Also swapped favicon fill `#38bdf8` → `#c3663a`
+so the browser tab matches, and body font-family to the Avenir
+Next stack mirroring `--jk-font-sans`.
+
+Verified live on `https://jedi-knights.tech/portal/sign-up`:
+`color-scheme: light`, `--bg: #f4f4f4`, `--accent: #c3663a`,
+`--fg: #333333`, `h1` in Athelas serif, `.primary` button
+tactile-hover `translateY(-2px)`, zero occurrences of the old
+dark literals (`#020617`, `#38bdf8`, `#0b1220`, `#e2e8f0`).
+
+Remaining Phase 2 scope (follow-ups, not blocking Phase 2 "done"):
+
+- **Delete login-ui's inline `<style>` block** entirely and have
+  templates consume `/theme/jk.css` directly via `.jk-*` classes.
+  Pure refactor now — the inline block is a value-identical mirror
+  of jk.css. Needs a visual regression pass per surface once
+  template markup migrates. Not urgent.
+- **Adopt `.jk-*` classes in the remaining login-ui surfaces**
+  (`sign-in.html`, `forgot-password.html`, `reset-password.html`,
+  `device.html`, `accounts.html`, `portal-plans.html`,
+  `portal-dashboard.html`) once the first bullet lands. One PR
+  per surface or grouped by chrome similarity.
+- **`/portal/sign-in` dead-end** ([`identity-platform-go#329`](https://github.com/jedi-knights/identity-platform-go/issues/329))
+  still returns a plain-text 400 "missing login_challenge" — no
+  base.html, no palette. Related to the broader "teach /sign-in
+  to tolerate missing login_challenge" work; when that lands, the
+  styled chrome will surround the sign-in form at the apex nav
+  entry too and the apex can flip "Get started" back to "Sign in."
 
 ### Phase 3 — Retire the standalone hostname
 
